@@ -1,0 +1,201 @@
+# Reusable: build, lint, scan and smoke-test a service image; when asked, push it to GHCR,
+# then attach a signed SBOM and sign it with cosign, keyless (spec CI-06 to CI-12).
+#
+# The image that is scanned and smoke-tested is the image that is pushed: it is built once,
+# loaded into the runner's Docker engine, and pushed from there. Nothing is rebuilt after the scan.
+#
+# The signing identity is this workflow (job_workflow_ref), not the calling repository, so a
+# trusted signature can only come from the shared image job. See the README for `cosign verify`.
+name: container-image
+
+on:
+  workflow_call:
+    inputs:
+      image-name:
+        description: Image name under ghcr.io/<owner>/, for example shopstack-api
+        type: string
+        required: true
+      push:
+        description: Push, attest and sign the image (main branch and release tags only)
+        type: boolean
+        default: false
+      version:
+        description: Release version X.Y.Z (empty for a main-branch build, which gets only a sha- tag)
+        type: string
+        default: ""
+      smoke-script:
+        description: Script in the calling repo, run with the local image reference as its argument (empty = skip)
+        type: string
+        default: ""
+    outputs:
+      image:
+        description: Image name without a tag
+        value: ${{ jobs.image.outputs.image }}
+      digest:
+        description: Digest of the pushed image (empty when not pushed)
+        value: ${{ jobs.image.outputs.digest }}
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: image (build, scan, smoke${{ inputs.push && ', push, sign' || '' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # push to GHCR (only used when inputs.push is true)
+      id-token: write # keyless signing: cosign exchanges the GitHub OIDC token for a short-lived certificate
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      LOCAL_IMAGE: ${{ inputs.image-name }}:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint the Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: Dockerfile
+
+      - name: Tags and build metadata
+        id: meta
+        env:
+          OWNER: ${{ github.repository_owner }}
+          IMAGE_NAME: ${{ inputs.image-name }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          short_sha="${GITHUB_SHA::7}"
+          project_version="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)"
+          if [ -n "$VERSION" ]; then
+            app_version="$VERSION"
+            tags="$VERSION ${VERSION%.*} sha-$short_sha"          # 1.1.0 1.1 sha-abc1234
+          else
+            app_version="${project_version}+sha.${short_sha}"     # SemVer build metadata: not a release
+            tags="sha-$short_sha"
+          fi
+          {
+            echo "image=ghcr.io/${OWNER,,}/$IMAGE_NAME"
+            echo "app_version=$app_version"
+            echo "short_sha=$short_sha"
+            echo "tags=$tags"
+            echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_OUTPUT"
+          echo "Version $app_version, tags: $tags (no latest tag, by design)"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build (once) and load into the runner's Docker engine
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ${{ env.LOCAL_IMAGE }}
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.app_version }}
+            GIT_SHA=${{ steps.meta.outputs.short_sha }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+          cache-from: type=gha,scope=${{ inputs.image-name }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.image-name }}
+          provenance: false # attestations are made with cosign after the push
+          sbom: false
+
+      - name: Vulnerability report (Trivy, SARIF artifact)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          scanners: vuln
+          format: sarif
+          output: trivy-results.sarif
+          exit-code: "0"
+
+      - name: Vulnerability gate (Trivy, fixable HIGH and CRITICAL fail the build)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: "1"
+          skip-setup-trivy: true
+
+      - name: Smoke test the image
+        if: inputs.smoke-script != ''
+        env:
+          SMOKE_SCRIPT: ${{ inputs.smoke-script }}
+        run: bash "$SMOKE_SCRIPT" "$LOCAL_IMAGE"
+
+      - name: Log in to GHCR
+        if: inputs.push
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the scanned image
+        id: push
+        if: inputs.push
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        run: |
+          for tag in $TAGS; do
+            docker tag "$LOCAL_IMAGE" "$IMAGE:$tag"
+            docker push --quiet "$IMAGE:$tag"
+          done
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:sha-$SHORT_SHA" | cut -d@ -f2)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "### Published $IMAGE@$digest" >> "$GITHUB_STEP_SUMMARY"
+          echo "Tags: $TAGS" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: SBOM (Syft, SPDX JSON) of the pushed image
+        if: inputs.push
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.meta.outputs.image }}@${{ steps.push.outputs.digest }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: inputs.push
+
+      - name: Sign the image and attest the SBOM (cosign, keyless)
+        if: inputs.push
+        env:
+          REF: ${{ steps.meta.outputs.image }}@${{ steps.push.outputs.digest }}
+        run: |
+          cosign sign --yes "$REF"
+          cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$REF"
+
+      - name: Verify the signature and the SBOM attestation
+        if: inputs.push
+        env:
+          REF: ${{ steps.meta.outputs.image }}@${{ steps.push.outputs.digest }}
+          IDENTITY: ^https://github.com/${{ github.repository_owner }}/shopstack-ci/\.github/workflows/container-image\.yml@
+        run: |
+          cosign verify "$REF" --certificate-identity-regexp "$IDENTITY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          cosign verify-attestation "$REF" --type spdxjson --certificate-identity-regexp "$IDENTITY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          echo "Signature and SBOM attestation verified for $REF" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the scan report and SBOM
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.image-name }}-image-reports
+          path: |
+            trivy-results.sarif
+            sbom.spdx.json
+          if-no-files-found: ignore
+          retention-days: 30

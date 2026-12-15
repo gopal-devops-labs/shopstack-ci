@@ -1,0 +1,20 @@
+# Checks this library itself: workflow lint (actionlint) and a full-history secret scan.
+name: self-check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: self-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    uses: ./.github/workflows/repo-hygiene.yml

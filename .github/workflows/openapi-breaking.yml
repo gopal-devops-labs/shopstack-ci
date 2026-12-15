@@ -1,0 +1,61 @@
+# Reusable: fail a pull request that breaks the published API contract (spec CI-05),
+# unless the same pull request raises the major version.
+name: openapi-breaking
+
+on:
+  workflow_call:
+    inputs:
+      contract:
+        description: Path of the committed OpenAPI document
+        type: string
+        default: contract/openapi.json
+      version-file:
+        description: File with the service version (`version = "X.Y.Z"`)
+        type: string
+        default: pyproject.toml
+
+permissions:
+  contents: read
+
+env:
+  OASDIFF_VERSION: 1.45.0
+  OASDIFF_SHA256: faf630348c2618d855cefa27ecb3b35dd72e3cc4b8d938b9bc3a6cc2689c7d38
+
+jobs:
+  breaking:
+    name: breaking API changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the base branch is needed for the comparison
+          persist-credentials: false
+      - name: Install oasdiff (checksum verified)
+        run: |
+          tarball="oasdiff_${OASDIFF_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$tarball" "https://github.com/oasdiff/oasdiff/releases/download/v${OASDIFF_VERSION}/$tarball"
+          echo "$OASDIFF_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" oasdiff
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Compare the contract with the base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          CONTRACT: ${{ inputs.contract }}
+          VERSION_FILE: ${{ inputs.version-file }}
+        run: |
+          major() { sed -n 's/^version = "\([0-9]*\)\..*"/\1/p' "$1"; }
+          git show "origin/$BASE_REF:$CONTRACT" > "$RUNNER_TEMP/base-contract.json"
+          git show "origin/$BASE_REF:$VERSION_FILE" > "$RUNNER_TEMP/base-version"
+          base_major="$(major "$RUNNER_TEMP/base-version")"
+          head_major="$(major "$VERSION_FILE")"
+
+          if oasdiff breaking "$RUNNER_TEMP/base-contract.json" "$CONTRACT" --fail-on ERR; then
+            echo "No breaking changes to $CONTRACT."
+          elif [ "$head_major" -gt "$base_major" ]; then
+            echo "::warning title=Breaking API change accepted::The major version went from $base_major to $head_major. Tell API consumers before releasing."
+          else
+            echo "::error title=Breaking API change::Make the change additive, or raise the major version in $VERSION_FILE and tell API consumers."
+            exit 1
+          fi

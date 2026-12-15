@@ -1,0 +1,85 @@
+# Reusable: lint, tests and dependency audit for a ShopStack Python service.
+# Runs the same `make` targets a developer runs locally (spec CI-02, CI-03, CI-04).
+name: python-checks
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: Python version for the virtual environment
+        type: string
+        default: "3.13"
+      postgres:
+        description: Also run the tests against a PostgreSQL 17 service container
+        type: boolean
+        default: false
+      contract-check:
+        description: Run `make contract-check` as its own step (services that publish an API contract)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  lint-audit:
+    name: lint and dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install
+        run: make setup PYTHON=python
+      - name: Lint and format check (ruff)
+        run: make lint
+      - name: Dependency audit (pip-audit, pinned requirements)
+        run: |
+          .venv/bin/pip install pip-audit==2.10.1
+          .venv/bin/pip-audit -r requirements.txt --progress-spinner off
+
+  tests:
+    name: tests (${{ matrix.database }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        database: ${{ fromJSON(inputs.postgres && '["sqlite", "postgresql"]' || '["sqlite"]') }}
+    services:
+      postgres:
+        # An empty image name skips the service container in the SQLite job.
+        image: ${{ matrix.database == 'postgresql' && 'postgres:17-alpine' || '' }}
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: shopstack_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d shopstack_test"
+          --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      # Empty means SQLite (tests/conftest.py). A throwaway database: tests drop and re-create the tables.
+      TEST_DATABASE_URL: ${{ matrix.database == 'postgresql' && 'postgresql://postgres:ci-only@localhost:5432/shopstack_test' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install
+        run: make setup PYTHON=python
+      - name: Tests
+        run: .venv/bin/pytest -ra
+      - name: Contract is up to date with the code
+        if: inputs.contract-check && matrix.database == 'sqlite'
+        run: make contract-check

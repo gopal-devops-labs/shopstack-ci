@@ -1,0 +1,42 @@
+# Reusable: refuse a release whose tag doesn't match the code (spec CI-13).
+# The tag vX.Y.Z must equal the version in pyproject.toml, and CHANGELOG.md must have a ## [X.Y.Z] section.
+name: release-check
+
+on:
+  workflow_call:
+    outputs:
+      version:
+        description: The release version, X.Y.Z
+        value: ${{ jobs.check.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: tag matches the code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the tag with pyproject.toml and CHANGELOG.md
+        id: version
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_TYPE" != tag || ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Releases run on tags like v1.2.3, not on '$tag'"; exit 1
+          fi
+          version="${tag#v}"
+          project_version="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)"
+          if [ "$version" != "$project_version" ]; then
+            echo "::error::Tag $tag doesn't match version $project_version in pyproject.toml"; exit 1
+          fi
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$version]' section"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version"
