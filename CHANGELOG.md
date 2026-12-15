@@ -2,6 +2,11 @@
 
 All notable changes to shopstack-ci. Callers pin a major tag (`v1`); breaking changes to an input or output get a new major tag.
 
+## [1.0.1] - 2026-12-15
+
+### Fixed
+- `container-image.yml`: the job name lists "smoke" only when a smoke script is given.
+
 ## [1.0.0] - 2026-12-15
 
 ### Added
