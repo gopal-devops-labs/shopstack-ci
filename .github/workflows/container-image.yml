@@ -27,6 +27,10 @@ on:
         description: Script in the calling repo, run with the local image reference as its argument (empty = skip)
         type: string
         default: ""
+      fresh-stage:
+        description: Dockerfile stage always rebuilt without the layer cache, so its OS security updates are current (empty = cache every stage)
+        type: string
+        default: runtime
     outputs:
       image:
         description: Image name without a tag
@@ -100,6 +104,10 @@ jobs:
             APP_VERSION=${{ steps.meta.outputs.app_version }}
             GIT_SHA=${{ steps.meta.outputs.short_sha }}
             BUILD_TIME=${{ steps.meta.outputs.build_time }}
+          # A cached `apt-get upgrade` layer keeps the packages from the day it was built, so a CVE fixed
+          # upstream since then would still fail the gate. The runtime stage is always rebuilt (about 30 s);
+          # the build stage (dependencies) stays cached.
+          no-cache-filters: ${{ inputs.fresh-stage }}
           cache-from: type=gha,scope=${{ inputs.image-name }}
           cache-to: type=gha,mode=max,scope=${{ inputs.image-name }}
           provenance: false # attestations are made with cosign after the push
