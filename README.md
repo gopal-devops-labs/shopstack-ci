@@ -12,10 +12,11 @@ Shared GitHub Actions workflows for the ShopStack services: checks, image build,
 | [`openapi-breaking.yml`](.github/workflows/openapi-breaking.yml) | On pull requests: oasdiff compares `contract/openapi.json` with the base branch; a breaking change fails unless the major version in `pyproject.toml` was raised | `contents: read` |
 | [`repo-hygiene.yml`](.github/workflows/repo-hygiene.yml) | gitleaks on the full history, actionlint (with ShellCheck on `run:` steps), ShellCheck on the scripts you list | `contents: read` |
 | [`container-image.yml`](.github/workflows/container-image.yml) | hadolint, build once (Buildx, GitHub Actions cache), Trivy (fixable HIGH/CRITICAL fail), optional smoke script; with `push: true`: push to GHCR, SBOM (Syft, SPDX), keyless cosign signature and SBOM attestation, then verify both | `contents: read`, `packages: write`, `id-token: write` |
+| [`helm-chart.yml`](.github/workflows/helm-chart.yml) | `helm lint --strict`, `helm template` (hooks and tests included), kubeconform (strict), Trivy misconfiguration scan of the rendered output (MEDIUM and above fail, accepted findings in `chart/.trivyignore`); on pull requests a changed chart must raise its version; with `publish: true`: push to `oci://ghcr.io/<owner>/charts` if that version is new, keyless cosign signature, then verify | `contents: read`, `packages: write`, `id-token: write` |
 | [`release-check.yml`](.github/workflows/release-check.yml) | The tag `vX.Y.Z` must match `pyproject.toml` and have a CHANGELOG section | `contents: read` |
 | [`github-release.yml`](.github/workflows/github-release.yml) | GitHub Release with the CHANGELOG section as notes and the SBOM attached | `contents: write` |
 
-Every third-party action is pinned to a full commit SHA (version in a comment, kept current by Dependabot). Downloaded tools (gitleaks, actionlint, oasdiff) are pinned versions with SHA-256 checksums checked before use.
+Every third-party action is pinned to a full commit SHA (version in a comment, kept current by Dependabot). Downloaded tools (gitleaks, actionlint, oasdiff, Helm, kubeconform) are pinned versions with SHA-256 checksums checked before use.
 
 ## Using it
 
@@ -36,6 +37,15 @@ jobs:
     with:
       image-name: shopstack-api
       push: ${{ github.event_name == 'push' }}
+  chart:
+    needs: checks
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: gopal-devops-labs/shopstack-ci/.github/workflows/helm-chart.yml@v1
+    with:
+      publish: ${{ github.event_name == 'push' }}
 ```
 
 Pin `@v1`. A change that breaks an input or output gets a new major tag (`v2`); `v1` keeps working.
@@ -63,6 +73,18 @@ cosign verify $IMAGE@$DIGEST --certificate-identity-regexp "$IDENTITY" --certifi
 cosign verify-attestation $IMAGE@$DIGEST --type spdxjson \
   --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer $ISSUER \
   | jq -r '.payload' | base64 -d | jq '.predicate.packages | length'   # packages in the SBOM
+```
+
+## Verifying a chart
+
+Charts are OCI artifacts at `oci://ghcr.io/gopal-devops-labs/charts/<service>`. A version is published once, from `main`, and never overwritten. The signature's identity is this repository's `helm-chart.yml`.
+
+```bash
+CHART=ghcr.io/gopal-devops-labs/charts/shopstack-api
+DIGEST=$(helm show chart oci://$CHART --version 0.1.0 2>&1 >/dev/null | sed -n 's/^Digest: //p')
+cosign verify $CHART@$DIGEST \
+  --certificate-identity-regexp '^https://github.com/gopal-devops-labs/shopstack-ci/\.github/workflows/helm-chart\.yml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## License
