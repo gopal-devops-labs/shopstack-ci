@@ -228,7 +228,12 @@ jobs:
         id: push
         if: steps.exists.outputs.exists == 'false'
         run: |
-          out="$(helm push "dist/$NAME-$VERSION.tgz" "${CHART%/*}" 2>&1)"
+          # With bash -e, a bare out="$(helm push ...)" would exit before printing Helm's error.
+          if ! out="$(helm push "dist/$NAME-$VERSION.tgz" "${CHART%/*}" 2>&1)"; then
+            echo "$out"
+            echo "::error::helm push failed for $CHART:$VERSION"
+            exit 1
+          fi
           echo "$out"
           digest="$(sed -n 's/^Digest: //p' <<<"$out")"
           if [ -z "$digest" ]; then echo "::error::No digest in helm push output"; exit 1; fi
