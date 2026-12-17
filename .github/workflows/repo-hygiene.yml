@@ -1,4 +1,4 @@
-# Reusable: secret scan of the full history, workflow lint and ShellCheck (spec CI-02, CI-15, CI-16).
+# Reusable: secret scan of the full history, workflow lint and ShellCheck.
 name: repo-hygiene
 
 on:

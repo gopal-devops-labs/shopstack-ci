@@ -1,6 +1,6 @@
 # Reusable: lint, render, schema-check and scan a service's Helm chart; on pull requests, require a
 # version bump when the chart changed; when asked, publish it to GHCR as an OCI artifact and sign it
-# with cosign, keyless (milestone 4 spec K8S-06 to K8S-09).
+# with cosign, keyless.
 #
 # The chart is packaged once in the check job. The publish job pushes that same package, so what was
 # scanned is what is published. A published version is never overwritten: if it exists, publish skips.

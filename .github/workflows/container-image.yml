@@ -1,5 +1,5 @@
 # Reusable: build, lint, scan and smoke-test a service image; when asked, push it to GHCR,
-# then attach a signed SBOM and sign it with cosign, keyless (spec CI-06 to CI-12).
+# then attach a signed SBOM and sign it with cosign, keyless.
 #
 # The image that is scanned and smoke-tested is the image that is pushed: it is built once,
 # loaded into the runner's Docker engine, and pushed from there. Nothing is rebuilt after the scan.

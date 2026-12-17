@@ -1,5 +1,5 @@
 # Reusable: create the GitHub Release for a tag, with that version's CHANGELOG section as the
-# notes and the image SBOM attached (spec CI-13). Runs after container-image.yml pushed the image.
+# notes and the image SBOM attached. Runs after container-image.yml pushed the image.
 name: github-release
 
 on:

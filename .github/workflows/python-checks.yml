@@ -1,5 +1,5 @@
 # Reusable: lint, tests and dependency audit for a ShopStack Python service.
-# Runs the same `make` targets a developer runs locally (spec CI-02, CI-03, CI-04).
+# Runs the same `make` targets a developer runs locally.
 name: python-checks
 
 on:

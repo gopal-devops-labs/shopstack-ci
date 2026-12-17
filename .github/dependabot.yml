@@ -1,4 +1,4 @@
-# Keeps the SHA-pinned actions current (spec CI-17).
+# Keeps the SHA-pinned actions current.
 version: 2
 updates:
   - package-ecosystem: github-actions

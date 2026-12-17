@@ -2,7 +2,7 @@
 
 Shared GitHub Actions workflows for the ShopStack services: checks, image build, scan, SBOM, keyless signing and releases. The service repos call these workflows instead of copying steps, so a pipeline change is made once and reviewed once. It's the GitHub Actions equivalent of a Jenkins shared library or GitLab CI templates.
 
-> **About this project.** Part of the ShopStack DevOps lab by Gopal Sudarsanam, built with AI pair programming (Claude Code). Requirements: [milestone 3 spec](https://github.com/gopal-devops-labs/shopstack/blob/main/specs/milestone-3-ci/spec.md).
+> **About this project.** Part of the ShopStack DevOps lab by Gopal Sudarsanam, built with AI pair programming (Claude Code).
 
 ## Workflows
 

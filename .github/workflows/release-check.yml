@@ -1,4 +1,4 @@
-# Reusable: refuse a release whose tag doesn't match the code (spec CI-13).
+# Reusable: refuse a release whose tag doesn't match the code.
 # The tag vX.Y.Z must equal the version in pyproject.toml, and CHANGELOG.md must have a ## [X.Y.Z] section.
 name: release-check
 

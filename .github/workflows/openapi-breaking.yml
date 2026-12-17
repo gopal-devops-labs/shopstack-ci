@@ -1,4 +1,4 @@
-# Reusable: fail a pull request that breaks the published API contract (spec CI-05),
+# Reusable: fail a pull request that breaks the published API contract,
 # unless the same pull request raises the major version.
 name: openapi-breaking
 
