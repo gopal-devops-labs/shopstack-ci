@@ -2,6 +2,12 @@
 
 All notable changes to shopstack-ci. Callers pin a major tag (`v1`); breaking changes to an input or output get a new major tag.
 
+## [1.2.0] - 2026-12-17
+
+### Added
+- `helm-chart.yml`: every values file matching `ci-values` (now a glob, default `ci/*values.yaml`) is linted and rendered, so a chart's optional modes are checked too. Charts with only `ci/ci-values.yaml` behave as before.
+- `helm-chart.yml`: kubeconform validates custom resources (for example Argo Rollouts) against the datreeio CRDs catalog, pinned by commit.
+
 ## [1.1.4] - 2026-12-17
 
 ### Changed

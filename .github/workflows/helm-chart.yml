@@ -16,9 +16,12 @@ on:
         type: string
         default: chart
       ci-values:
-        description: Values file for lint and render, relative to the chart (used only if it exists)
+        description: >-
+          Values files for lint and render: a glob relative to the chart. Each matching file is
+          linted and rendered on its own, so a chart can test its optional modes (for example a
+          canary mode). No match = chart defaults.
         type: string
-        default: ci/ci-values.yaml
+        default: ci/*values.yaml
       kubernetes-version:
         description: Kubernetes version to render for and validate against (X.Y.Z)
         type: string
@@ -46,6 +49,9 @@ env:
   HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
   KUBECONFORM_VERSION: 0.8.0
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  # JSON schemas for custom resources (Argo Rollouts and others), pinned by commit so a
+  # catalog change can't alter what passes.
+  CRDS_CATALOG: https://raw.githubusercontent.com/datreeio/CRDs-catalog/3b743852b824013b4c6f16fbe7668882adb3e9af
 
 jobs:
   check:
@@ -85,34 +91,49 @@ jobs:
         run: |
           name="$(helm show chart "$CHART_PATH" | sed -n 's/^name: //p')"
           version="$(helm show chart "$CHART_PATH" | sed -n 's/^version: //p')"
-          values_args=""
-          if [ -f "$CHART_PATH/$CI_VALUES" ]; then values_args="--values $CHART_PATH/$CI_VALUES"; fi
+          values_files=""
+          for f in "$CHART_PATH"/$CI_VALUES; do
+            if [ -f "$f" ]; then values_files="$values_files $f"; fi
+          done
           {
             echo "name=$name"
             echo "version=$version"
             echo "chart=oci://ghcr.io/${OWNER,,}/charts/$name"
-            echo "values_args=$values_args"
+            echo "values_files=${values_files# }"
           } >> "$GITHUB_OUTPUT"
-          echo "Chart $name $version, values: ${values_args:-chart defaults}"
+          echo "Chart $name $version, values: ${values_files:-chart defaults}"
 
-      - name: Lint (helm lint --strict)
+      - name: Lint (helm lint --strict, once per values file)
         env:
-          VALUES_ARGS: ${{ steps.meta.outputs.values_args }}
+          VALUES_FILES: ${{ steps.meta.outputs.values_files }}
         run: |
-          # shellcheck disable=SC2086 # VALUES_ARGS is empty or one flag and one path
-          helm lint --strict --kube-version "$KUBE_VERSION" "$CHART_PATH" $VALUES_ARGS
+          if [ -z "$VALUES_FILES" ]; then
+            helm lint --strict --kube-version "$KUBE_VERSION" "$CHART_PATH"
+          fi
+          for f in $VALUES_FILES; do
+            helm lint --strict --kube-version "$KUBE_VERSION" "$CHART_PATH" --values "$f"
+          done
 
-      - name: Render (helm template, hooks and tests included)
+      - name: Render (helm template, hooks and tests included, once per values file)
         env:
-          VALUES_ARGS: ${{ steps.meta.outputs.values_args }}
+          VALUES_FILES: ${{ steps.meta.outputs.values_files }}
           RELEASE: ${{ steps.meta.outputs.name }}
         run: |
-          # shellcheck disable=SC2086
-          helm template "$RELEASE" "$CHART_PATH" --namespace ci --kube-version "$KUBE_VERSION" $VALUES_ARGS > rendered.yaml
+          : > rendered.yaml
+          if [ -z "$VALUES_FILES" ]; then
+            helm template "$RELEASE" "$CHART_PATH" --namespace ci --kube-version "$KUBE_VERSION" >> rendered.yaml
+          fi
+          for f in $VALUES_FILES; do
+            helm template "$RELEASE" "$CHART_PATH" --namespace ci --kube-version "$KUBE_VERSION" --values "$f" >> rendered.yaml
+          done
           echo "Rendered $(grep -c '^kind:' rendered.yaml) objects"
 
-      - name: Schema check (kubeconform, strict)
-        run: kubeconform -strict -summary -kubernetes-version "$KUBE_VERSION" rendered.yaml
+      - name: Schema check (kubeconform, strict; custom resources from the pinned CRDs catalog)
+        run: |
+          kubeconform -strict -summary -kubernetes-version "$KUBE_VERSION" \
+            -schema-location default \
+            -schema-location "$CRDS_CATALOG/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
+            rendered.yaml
 
       # Trivy's own Helm mode skips hook objects (the migration Job, its NetworkPolicy, test pods),
       # so the rendered output is scanned instead. MEDIUM and above fails: running as root (KSV-0012)
