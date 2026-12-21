@@ -2,6 +2,14 @@
 
 All notable changes to shopstack-ci. Callers pin a major tag (`v1`); breaking changes to an input or output get a new major tag.
 
+## [1.3.0] - 2026-12-21
+
+### Added
+- `container-image.yml`: Trivy findings that have a fix (every severity) are uploaded to GitHub code scanning, category `trivy-image-<image-name>`. Findings without a fix stay in the full report artifact. The gate is unchanged.
+
+### Changed
+- `container-image.yml` now needs `security-events: write` from the calling job. A caller that doesn't grant it fails to start, so this would normally be a major version; it stays in `v1` because both callers (shopstack-api, shopstack-web) granted it before the tag moved.
+
 ## [1.2.0] - 2026-12-17
 
 ### Added

@@ -1,5 +1,7 @@
 # shopstack-ci
 
+[![self-check](https://github.com/gopal-devops-labs/shopstack-ci/actions/workflows/self-check.yml/badge.svg?branch=main)](https://github.com/gopal-devops-labs/shopstack-ci/actions/workflows/self-check.yml?query=branch%3Amain)
+
 Shared GitHub Actions workflows for the ShopStack services: checks, image build, scan, SBOM, keyless signing and releases. The service repos call these workflows instead of copying steps, so a pipeline change is made once and reviewed once. It's the GitHub Actions equivalent of a Jenkins shared library or GitLab CI templates.
 
 > **About this project.** Part of the ShopStack DevOps lab by Gopal Sudarsanam, built with AI pair programming (Claude Code).
@@ -11,7 +13,7 @@ Shared GitHub Actions workflows for the ShopStack services: checks, image build,
 | [`python-checks.yml`](.github/workflows/python-checks.yml) | `make setup`, `make lint`, pip-audit on `requirements.txt`, pytest on SQLite and (optionally) PostgreSQL 17, optional `make contract-check` | `contents: read` |
 | [`openapi-breaking.yml`](.github/workflows/openapi-breaking.yml) | On pull requests: oasdiff compares `contract/openapi.json` with the base branch; a breaking change fails unless the major version in `pyproject.toml` was raised | `contents: read` |
 | [`repo-hygiene.yml`](.github/workflows/repo-hygiene.yml) | gitleaks on the full history, actionlint (with ShellCheck on `run:` steps), ShellCheck on the scripts you list | `contents: read` |
-| [`container-image.yml`](.github/workflows/container-image.yml) | hadolint, build once (Buildx, GitHub Actions cache; the `runtime` stage is always rebuilt so its OS security updates are current), Trivy (fixable HIGH/CRITICAL fail), optional smoke script; with `push: true`: push to GHCR, SBOM (Syft, SPDX), keyless cosign signature and SBOM attestation, then verify both | `contents: read`, `packages: write`, `id-token: write` |
+| [`container-image.yml`](.github/workflows/container-image.yml) | hadolint, build once (Buildx, GitHub Actions cache; the `runtime` stage is always rebuilt so its OS security updates are current), Trivy (fixable HIGH/CRITICAL fail; fixable findings of every severity uploaded to GitHub code scanning, the full report kept as an artifact), optional smoke script; with `push: true`: push to GHCR, SBOM (Syft, SPDX), keyless cosign signature and SBOM attestation, then verify both | `contents: read`, `packages: write`, `id-token: write`, `security-events: write` |
 | [`helm-chart.yml`](.github/workflows/helm-chart.yml) | `helm lint --strict` and `helm template` (hooks and tests included) once per `ci/*values.yaml` file, kubeconform (strict; custom resources from a pinned CRDs catalog), Trivy misconfiguration scan of the rendered output (MEDIUM and above fail, accepted findings in `chart/.trivyignore`); on pull requests a changed chart must raise its version; with `publish: true`: push to `oci://ghcr.io/<owner>/charts` if that version is new, keyless cosign signature, then verify | `contents: read`, `packages: write`, `id-token: write` |
 | [`release-check.yml`](.github/workflows/release-check.yml) | The tag `vX.Y.Z` must match `pyproject.toml` and have a CHANGELOG section | `contents: read` |
 | [`github-release.yml`](.github/workflows/github-release.yml) | GitHub Release with the CHANGELOG section as notes and the SBOM attached | `contents: write` |
@@ -33,6 +35,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
+      security-events: write
     uses: gopal-devops-labs/shopstack-ci/.github/workflows/container-image.yml@v1
     with:
       image-name: shopstack-api

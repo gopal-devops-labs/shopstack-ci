@@ -51,6 +51,7 @@ jobs:
       contents: read
       packages: write # push to GHCR (only used when inputs.push is true)
       id-token: write # keyless signing: cosign exchanges the GitHub OIDC token for a short-lived certificate
+      security-events: write # upload the fixable findings to GitHub code scanning
     outputs:
       image: ${{ steps.meta.outputs.image }}
       digest: ${{ steps.push.outputs.digest }}
@@ -121,6 +122,26 @@ jobs:
           format: sarif
           output: trivy-results.sarif
           exit-code: "0"
+
+      # Code scanning gets only findings that have a fix, so each alert is something the team can
+      # act on (most findings in a Debian base image have no fix yet). The full report stays in the
+      # run's artifacts, and every pushed image carries its SBOM.
+      - name: Fixable findings for code scanning (Trivy, SARIF)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          scanners: vuln
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-fixable.sarif
+          exit-code: "0"
+          skip-setup-trivy: true
+
+      - name: Upload to code scanning
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-fixable.sarif
+          category: trivy-image-${{ inputs.image-name }}
 
       - name: Vulnerability gate (Trivy, fixable HIGH and CRITICAL fail the build)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
